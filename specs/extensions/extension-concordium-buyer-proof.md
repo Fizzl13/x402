@@ -175,5 +175,6 @@ A buyer who needs unlinkability across sellers needs a proof type that discloses
 
 - **Replay**: a copied v1 proof can't pay, because the account must sign the payment. A copied v2 proof is worthless at another origin or from another address.
 - **Revocation and expiry**: the credential MUST be active when the proof is checked. A verifier that caches a successful check MUST re-check against the chain after a short time.
+- **Shape is not proof**: checking only the structure of `paymentPayload.extensions["concordium-buyer-proof"].info` (fields, challenge, binding) is not verification. A verifier MUST complete every check in its version's Verification section, including the checks against the chain, before it treats a proof as valid; code that can only check the structure MUST NOT report a proof as verified.
 - **Node availability**: when the Concordium node can't be reached, the proof is neither valid nor invalid. The verifier MUST NOT treat it as verified, and answers `buyer_proof_verifier_unavailable` (see `buyer-requirements`), not `buyer_proof_invalid`.
 
