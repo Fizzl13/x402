@@ -76,6 +76,9 @@ A small vocabulary. Every fact is a statement about the person, never a disclose
 | `id-document-valid` | the identity document the issuer checked had not expired on the day of the payment |
 | `outside-embargo` | neither a national nor a resident of a country under a comprehensive embargo (the list is part of the proof type spec) |
 
+- **The day of the payment** is the UTC calendar date (`YYYYMMDD`) on which the verifier checks the proof.
+- **EU member state** means one of these 27 ISO 3166-1 alpha-2 codes: `AT`, `BE`, `BG`, `CY`, `CZ`, `DE`, `DK`, `EE`, `ES`, `FI`, `FR`, `GR`, `HR`, `HU`, `IE`, `IT`, `LT`, `LU`, `LV`, `MT`, `NL`, `PL`, `PT`, `RO`, `SE`, `SI`, `SK`. EEA and EFTA states (e.g. `NO`, `IS`, `LI`, `CH`) are not included.
+
 A server MUST NOT require facts outside this list under this extension. New facts are added to this spec.
 
 ### `accepted` entries
@@ -88,7 +91,7 @@ A server MUST NOT require facts outside this list under this extension. New fact
 | `verifier` | `string` | Required | Who checks the proof before settlement: `seller` or `facilitator`. |
 | `networks` | `array[string]` | Optional | CAIP-2 networks of `accepts` entries this way applies to. Absent: all of them. |
 | `issuers` | `object` | Optional | Who may have verified the person, in the proof type's terms (e.g. a list of identity providers or registries). Absent: any issuer the proof type allows. |
-| `minimumLevel` | `string` | Optional | The lowest assurance level accepted, in the proof type's or issuer's terms. |
+| `minimumLevel` | `object` | Optional | The lowest assurance level accepted: `{ "framework": "<trust framework>", "level": "<level within it>" }`, e.g. `{ "framework": "eidas", "level": "substantial" }`. There is no level scale shared across frameworks, so a level is only meaningful with its framework. A verifier MUST refuse a proof whose issuer it cannot place in that framework. |
 | `challenge` | `object` | Required for `binding: "request"` | Where the client gets the challenge (see [Request binding](#request-binding)). |
 
 ---
@@ -117,10 +120,12 @@ The proof answers a challenge from the party that verifies it. The entry MUST sa
 }
 ```
 
+- `challenge` holds either `url`, or `value` together with `expiresAt`, never both and never neither.
 - With one entry in `accepts`, the server MAY put the challenge in the 402 itself: `"challenge": { "value": "<hex>", "expiresAt": "<RFC 3339>" }`.
 - With several entries, the client picks one first and then sends that entry (`PaymentRequirements`) to `challenge.url` with `POST`. The server answers `{ "value": "<hex>", "expiresAt": "<RFC 3339>" }`.
 - The challenge MUST commit to that entry's `network`, `payTo`, `amount`, `asset` and the resource, plus a single-use nonce. It MUST NOT name the payer. It SHOULD expire within 60 seconds.
 - The verifier MUST accept each challenge once.
+- `challenge.url` MUST use `https`. When `verifier` is `seller` it MUST have the same origin as the resource; when `verifier` is `facilitator` it MUST have the same origin as the facilitator the client pays through. A client MUST refuse any other `challenge.url`, and MUST NOT follow a redirect to another origin (see [Security considerations](#security-considerations)).
 
 ---
 
@@ -156,8 +161,9 @@ A verifier MUST refuse the payment unless:
 |---|---|
 | `buyer_proof_required` | no proof of an accepted type was sent |
 | `buyer_proof_invalid` | a proof was sent but fails one of the checks above |
+| `buyer_proof_verifier_unavailable` | the verifier could not complete the checks (e.g. the chain it reads is unreachable); the proof is neither valid nor invalid |
 
-A server answers both with `402 Payment Required`, including `buyer-requirements` again.
+A server answers `buyer_proof_required` and `buyer_proof_invalid` with `402 Payment Required`, including `buyer-requirements` again. It answers `buyer_proof_verifier_unavailable` with `503 Service Unavailable`, SHOULD add `Retry-After`, and MUST NOT settle. A client that gets `buyer_proof_verifier_unavailable` SHOULD keep its proof and retry later rather than make a new one.
 
 ---
 
@@ -173,6 +179,7 @@ A server answers both with `402 Payment Required`, including `buyer-requirements
 - **Checked before settlement**: the verifier MUST finish the checks before the payment settles. A seller that verifies itself MUST NOT serve before its check passed.
 - **Freshness**: facts that depend on the date (`adult`, `id-document-valid`) MUST be evaluated on the day of the payment, and a revoked or expired credential MUST NOT verify.
 - **Downgrade**: a client MUST NOT be able to satisfy the requirement with a proof type, binding or issuer the server did not list.
+- **Server-side request forgery**: a 402 comes from an untrusted server, and an agent that fetches any `challenge.url` it is given can be steered at internal or third-party hosts. The origin and `https` rules in [Request binding](#request-binding) are what prevent this; clients SHOULD also refuse private, loopback and link-local addresses outside local development.
 
 ---
 
@@ -195,10 +202,18 @@ A server answers both with `402 Payment Required`, including `buyer-requirements
           "verifier": { "enum": ["seller", "facilitator"] },
           "networks": { "type": "array", "items": { "type": "string" } },
           "issuers": { "type": "object" },
-          "minimumLevel": { "type": "string" },
+          "minimumLevel": {
+            "type": "object",
+            "properties": { "framework": { "type": "string", "minLength": 1 }, "level": { "type": "string", "minLength": 1 } },
+            "required": ["framework", "level"]
+          },
           "challenge": {
             "type": "object",
-            "properties": { "url": { "type": "string", "format": "uri" }, "value": { "type": "string" }, "expiresAt": { "type": "string", "format": "date-time" } }
+            "properties": { "url": { "type": "string", "format": "uri", "pattern": "^https://" }, "value": { "type": "string", "minLength": 1 }, "expiresAt": { "type": "string", "format": "date-time" } },
+            "oneOf": [
+              { "required": ["url"], "not": { "anyOf": [{ "required": ["value"] }, { "required": ["expiresAt"] }] } },
+              { "required": ["value", "expiresAt"], "not": { "required": ["url"] } }
+            ]
           }
         },
         "required": ["proof", "binding", "verifier"],

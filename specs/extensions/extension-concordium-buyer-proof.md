@@ -53,6 +53,15 @@ For a payer that pays on Concordium. The proof is tied to the paying account.
 challenge = hex(sha256("concordium-x402-buyer-proof:v1|" + network + "|" + account))
 ```
 
+`network` here, and in `info.network`, is the literal `mainnet` or `testnet`. `buyer-requirements` and `accepts` name Concordium networks in CAIP-2; they map one to one:
+
+| CAIP-2 | `network` |
+|---|---|
+| `ccd:9dd9ca4d19e9393877d2c44b70f89acb` | `mainnet` |
+| `ccd:4221332d34e1694168c2a0c0b3fd0f27` | `testnet` |
+
+The challenge is the lowercase hex of the SHA-256 of the UTF-8 string. Example: `network` `mainnet`, `account` `4FmiTW2L4RvCsSVTjFAavYvrgnPLGNj43eiwPYmbhNqtAcMbWW` gives `76d655feba3d50015bc4df00e3fdf6b010b2ab25d6d3528a7592fd8c444a5a2c`.
+
 ### Verification
 
 The verifier (in practice the facilitator that sponsors the Concordium transaction) MUST check:
@@ -96,7 +105,7 @@ For a payer on another network. The proof is tied to one seller (its origin) and
 challenge = hex(sha256("concordium-x402-buyer-proof:v2|" + network + "|" + origin + "|" + payer.network + "|" + payer.address))
 ```
 
-`origin` is the URL origin in lower case. On `eip155` networks `payer.address` is lower case. On other networks it is used as given.
+`network` is `mainnet` or `testnet`, as in version 1. `origin` is the URL origin in lower case. On `eip155` networks `payer.address` is lower case. On other networks it is used as given. Example: `mainnet`, `https://api.example.com`, `eip155:8453`, `0x857b06519e91e3a54538791bdbb0e22373e36b66` gives `9856d5040622f0c7db8610e4e8a396bebebdde6f440ee494df5ec1ebd533192b`.
 
 ### Verification
 
@@ -109,11 +118,20 @@ The verifier (the seller, or a facilitator the seller asks) MUST check:
 
 **`payer-key`**: in addition, `payer.key` is the key of `payer.address`, and Concordium's CIS-8 external key registry holds an active registration that binds that key to a Concordium account. The proof's credential MUST be one of that account's own credentials. Then the identity holder controls the paying address. A registration can only be made with a signature from the key itself.
 
+The verifier MUST derive `payer.address` from `payer.key` and refuse the proof if they differ:
+
+| `payer.network` namespace | `key_type` | Address derivation |
+|---|---|---|
+| `eip155` | `secp256k1-uncompressed` | the last 20 bytes of keccak256 over the 64-byte public key (without the `04` prefix), compared case-insensitively |
+| `solana` | `ed25519` | the base58 encoding of the 32-byte public key |
+
+For other namespaces `payer-key` MUST NOT be accepted until this table defines their derivation.
+
 ---
 
 ## Facts
 
-The verified statements map to `buyer-requirements` facts as follows. Every check uses the day of the payment.
+The verified statements map to `buyer-requirements` facts as follows. Every check uses the day of the payment: the UTC date, written `YYYYMMDD` as Concordium date attributes are. "EU member state" is the list of 27 codes in `buyer-requirements`.
 
 | Fact | Statement |
 |---|---|
@@ -139,7 +157,7 @@ The verified statements map to `buyer-requirements` facts as follows. Every chec
 ```
 
 - `issuers.identityProviders`: the identity provider indexes (`ipIdentity`) the server accepts on that Concordium network. The index here is only an example. The verifier reads the issuer from the presentation's credential. Absent: any identity provider on that network.
-- `minimumLevel`: Concordium defines no assurance-level scale across its identity providers. Entries for this proof type SHOULD NOT set it, and SHOULD use `identityProviders` instead.
+- `minimumLevel`: Concordium defines no assurance-level framework across its identity providers. Entries for this proof type SHOULD NOT set it, and SHOULD use `identityProviders` instead.
 
 ---
 
@@ -157,5 +175,5 @@ A buyer who needs unlinkability across sellers needs a proof type that discloses
 
 - **Replay**: a copied v1 proof can't pay, because the account must sign the payment. A copied v2 proof is worthless at another origin or from another address.
 - **Revocation and expiry**: the credential MUST be active when the proof is checked. A verifier that caches a successful check MUST re-check against the chain after a short time.
-- **Node availability**: when the Concordium node can't be reached, the proof is neither valid nor invalid. The verifier MUST NOT treat it as verified.
+- **Node availability**: when the Concordium node can't be reached, the proof is neither valid nor invalid. The verifier MUST NOT treat it as verified, and answers `buyer_proof_verifier_unavailable` (see `buyer-requirements`), not `buyer_proof_invalid`.
 
